@@ -389,3 +389,18 @@ input:focus, button:focus-visible, [tabindex]:focus-visible { outline: 3px solid
 .crazy-box ul { padding-left: 1.1em; margin: 0.3rem 0; }
 .crazy-box li { margin-bottom: 0.35em; }
 .crazy-box ol { padding-left: 1.2em; margin-top: 0.3em; }
+
+/* ---- Room security ---- */
+.pw-opt { margin: .2rem 0 .4rem; }
+.pw-opt summary { cursor: pointer; font-size: .92rem; color: var(--muted); padding: .2rem 0; }
+.pw-opt input { margin-top: .45rem; width: 100%; }
+.pw-opt p { margin: .35rem 0 0; }
+.sec-tags { display: flex; gap: .4rem; justify-content: center; margin: .2rem 0 .6rem; min-height: 0; }
+.sec-tags:empty { display: none; }
+.security { border: 1px dashed rgba(120, 90, 50, .35); border-radius: 12px; padding: .6rem .8rem; margin: .8rem 0; display: grid; gap: .5rem; text-align: left; }
+.sec-row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; font-size: .9rem; }
+.sec-btns { display: flex; gap: .35rem; flex-shrink: 0; }
+.pw-form { display: grid; gap: .6rem; margin-top: .6rem; }
+.pw-form input { width: 100%; }
+.pw-form .neg { color: var(--bad); margin: 0; }
+.top-info .btn { white-space: nowrap; }

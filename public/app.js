@@ -24,14 +24,34 @@ const ui = {
 };
 
 let urlRoom = new URLSearchParams(location.search).get('room');
+// An invite link can carry the room password in the #fragment, which browsers never
+// send to the server. Read it once, then take it out of the address bar.
+let linkPassword = new URLSearchParams(location.hash.slice(1)).get('pw');
+if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+
+/** Passwords this browser knows, per room, so invite links can include them. */
+const roomPw = {
+  get: (code) => (code ? store.get(`pw-${code.toUpperCase()}`) : null),
+  set: (code, pw) => store.set(`pw-${code.toUpperCase()}`, pw || null),
+};
 
 socket.on('connect', () => {
   const code = store.get('room');
-  if (code) emit('join', { code, name: store.get('name') || 'Player' }, { quiet: true });
+  if (code) emit('join', { code, name: store.get('name') || 'Player', password: roomPw.get(code) || undefined }, { quiet: true });
   else if (!state) render();
+});
+socket.on('connect_error', (err) => {
+  const msg = {
+    'rate-limited': 'Too many connections from your network. Retrying shortly…',
+    busy: 'The server is very busy. Retrying shortly…',
+    'bad-token': 'Your browser data looks broken. Clearing it — please reload.',
+  }[err.message];
+  if (err.message === 'bad-token') store.set('token', null);
+  if (msg) toast(msg);
 });
 socket.on('disconnect', () => toast('Connection lost — reconnecting…'));
 socket.on('kicked', () => {
+  if (state) roomPw.set(state.code, null);
   store.set('room', null);
   state = null;
   modal = null;
@@ -60,7 +80,14 @@ function emit(event, payload = {}, { quiet = false } = {}) {
   return new Promise((resolve) => {
     socket.emit(event, payload, (res) => {
       if (!res?.ok) {
-        if (quiet) {
+        if (event === 'join' && res?.code === 'password' && !quiet) {
+          // Ask for the password, then try again.
+          ui.pwRoom = String(payload.code).toUpperCase();
+          ui.pwError = payload.password ? res.error : '';
+          modal = 'password';
+          renderModals();
+          $('#join-pw')?.focus();
+        } else if (quiet) {
           store.set('room', null);
           render();
         } else toast(res?.error || 'Something went wrong.');
@@ -139,6 +166,11 @@ function homeScreen() {
         <button class="btn primary big" data-act="join-url">Join room ${esc(urlRoom.toUpperCase())}</button>
         <button type="button" class="btn ghost" data-act="create">Create a new room instead</button>
       ` : `
+        <details class="pw-opt">
+          <summary>🔒 Add a room password <span class="muted">(optional)</span></summary>
+          <input id="newpw" type="password" maxlength="64" autocomplete="new-password" placeholder="Friends need this to join" aria-label="Room password" />
+          <p class="small muted">Your invite link will include it, so friends you send the link to won't have to type it.</p>
+        </details>
         <button type="button" class="btn primary big" data-act="create">Create a room</button>
         <div class="divider"><span>or join friends</span></div>
         <div class="join-row">
@@ -192,16 +224,19 @@ function lobbyScreen() {
   const s = state;
   const isHost = s.hostId === s.you;
   const link = `${location.origin}/?room=${s.code}`;
+  const pwKnown = s.hasPassword && roomPw.get(s.code);
   const enough = s.members.length >= 2;
   return `
   <section class="lobby">
     <div class="card lobby-card">
       <p class="muted">Room code</p>
       <div class="room-code" aria-label="Room code ${s.code.split('').join(' ')}">${s.code}</div>
+      ${securityTags(s)}
       <div class="lobby-share">
-        <input readonly value="${esc(link)}" aria-label="Invite link" onclick="this.select()" />
-        <button class="btn" data-act="copy">Copy invite link</button>
+        <input readonly value="${esc(link)}" aria-label="Invite link" data-select />
+        <button class="btn" data-act="copy">${pwKnown ? 'Copy invite link + password' : 'Copy invite link'}</button>
       </div>
+      ${isHost ? securityHtml(s) : ''}
       <h2>Players <span class="muted">${s.members.length}/8</span></h2>
       <ul class="lobby-list">
         ${s.members.map((m, i) => `
@@ -223,6 +258,27 @@ function lobbyScreen() {
   </section>`;
 }
 
+function securityTags(s) {
+  return `<p class="sec-tags">${s.hasPassword ? '<span class="tag">🔒 password</span>' : ''}${s.locked ? '<span class="tag warn">⛔ locked</span>' : ''}</p>`;
+}
+
+function securityHtml(s) {
+  return `
+  <div class="security">
+    <div class="sec-row">
+      <span>${s.hasPassword ? '🔒 New people need the password.' : '🔓 Anyone with the code can join.'}</span>
+      <span class="sec-btns">
+        <button class="btn small" data-act="setpw">${s.hasPassword ? 'Change' : 'Add password'}</button>
+        ${s.hasPassword ? '<button class="btn small ghost" data-act="clearpw">Remove</button>' : ''}
+      </span>
+    </div>
+    <div class="sec-row">
+      <span>${s.locked ? '⛔ Locked: nobody new can join or watch.' : 'Got everyone? Lock the room to keep others out.'}</span>
+      <span class="sec-btns"><button class="btn small" data-act="lock">${s.locked ? 'Unlock' : 'Lock room'}</button></span>
+    </div>
+  </div>`;
+}
+
 function gameScreen() {
   const g = state.game;
   const cur = g.players[g.turn];
@@ -240,7 +296,10 @@ function gameScreen() {
     <div class="brand">🐪 Dune Dash</div>
     <div class="top-info">
       <span>Leg <b>${g.leg}</b></span>
-      <span class="room-pill" title="Room code">Room <b>${state.code}</b></span>
+      <span class="room-pill" title="Room code">Room <b>${state.code}</b>${state.hasPassword ? ' 🔒' : ''}</span>
+      ${state.hostId === state.you
+        ? `<button class="btn small ghost" data-act="lock" title="${state.locked ? 'Room locked: nobody new can watch. Click to unlock.' : 'Lock the room so nobody new can watch'}">${state.locked ? '⛔ Locked' : '🔓 Lock'}</button>`
+        : state.locked ? '<span class="tag warn">⛔ locked</span>' : ''}
       ${spectator ? '<span class="tag">spectating</span>' : `<span class="coins-pill">🪙 <b>${me().coins}</b></span>`}
       <button class="btn small ghost" data-act="help" aria-label="How to play">?</button>
     </div>
@@ -470,6 +529,20 @@ function renderModals() {
   if (modal === 'crazy') body = `<h2>Crazy camels</h2>${crazyHtml()}`;
   if (modal === 'leg' && g?.lastLeg) body = legSummaryHtml(g.lastLeg);
   if (modal === 'results' && g?.results) body = resultsHtml(g);
+  if (modal === 'password')
+    body = `<h2>🔒 Room ${esc(ui.pwRoom)} needs a password</h2>
+      <form data-form="password" class="pw-form">
+        <input id="join-pw" type="password" maxlength="64" autocomplete="current-password" placeholder="Room password" aria-label="Room password" required />
+        ${ui.pwError ? `<p class="neg small">${esc(ui.pwError)}</p>` : '<p class="muted small">Ask the host for it.</p>'}
+        <button class="btn primary">Join</button>
+      </form>`;
+  if (modal === 'setpw')
+    body = `<h2>${state?.hasPassword ? 'Change' : 'Add'} the room password</h2>
+      <form data-form="setpw" class="pw-form">
+        <input id="set-pw" type="password" maxlength="64" autocomplete="new-password" placeholder="New password" aria-label="New room password" required />
+        <p class="muted small">People already in the room stay in. Newcomers will need it.</p>
+        <button class="btn primary">Save</button>
+      </form>`;
   root.innerHTML = `
     <div class="modal-backdrop" data-act="close">
       <div class="modal" role="dialog" aria-modal="true">
@@ -529,13 +602,43 @@ function nameInput() {
   return name;
 }
 
-document.addEventListener('submit', (e) => {
+document.addEventListener('submit', async (e) => {
   e.preventDefault();
+  const form = e.target.dataset.form;
+  if (form === 'password') {
+    const password = $('#join-pw').value;
+    const code = ui.pwRoom;
+    modal = null;
+    renderModals();
+    const res = await emit('join', { code, name: store.get('name') || 'Player', password });
+    if (res?.ok) roomPw.set(code, password);
+    return;
+  }
+  if (form === 'setpw') {
+    const password = $('#set-pw').value;
+    if (!password) return;
+    const res = await emit('settings', { password });
+    if (res?.ok) {
+      roomPw.set(state.code, password);
+      modal = null;
+      renderModals();
+      render();
+      toast('Password saved.');
+    }
+    return;
+  }
   const name = nameInput();
   if (!name) return;
   const code = urlRoom || $('#code')?.value.trim();
   if (!code) return toast('Enter a room code, or create a room.');
-  emit('join', { code, name });
+  const password = (urlRoom && linkPassword) || roomPw.get(code) || undefined;
+  const res = await emit('join', { code, name, password });
+  if (res?.ok && password) roomPw.set(code, password);
+  if (res?.ok) linkPassword = null;
+});
+
+document.addEventListener('focusin', (e) => {
+  if (e.target.matches?.('[data-select]')) e.target.select();
 });
 
 document.addEventListener('keydown', (e) => {
@@ -563,14 +666,18 @@ document.addEventListener('click', async (e) => {
     case 'create': {
       e.preventDefault();
       const name = nameInput();
-      if (name) emit('create', { name });
+      if (!name) break;
+      const password = $('#newpw')?.value || undefined;
+      const res = await emit('create', { name, password });
+      if (res?.ok && password) roomPw.set(res.code, password);
       break;
     }
     case 'copy': {
-      const link = `${location.origin}/?room=${state.code}`;
+      const pw = state.hasPassword && roomPw.get(state.code);
+      const link = `${location.origin}/?room=${state.code}${pw ? `#pw=${encodeURIComponent(pw)}` : ''}`;
       try {
         await navigator.clipboard.writeText(link);
-        toast('Invite link copied!');
+        toast(pw ? 'Invite link copied (it includes the password).' : 'Invite link copied!');
       } catch {
         toast(link);
       }
@@ -628,6 +735,20 @@ document.addEventListener('click', async (e) => {
       break;
     case 'skip':
       emit('skip');
+      break;
+    case 'setpw':
+      modal = 'setpw';
+      renderModals();
+      $('#set-pw')?.focus();
+      break;
+    case 'clearpw':
+      if (confirm('Remove the password? Anyone with the room code will be able to join.')) {
+        const res = await emit('settings', { password: '' });
+        if (res?.ok) roomPw.set(state.code, null);
+      }
+      break;
+    case 'lock':
+      emit('settings', { locked: !state.locked });
       break;
     case 'kick':
       if (confirm(`Remove ${el.dataset.name} from the room? They won't be able to rejoin this room.`))

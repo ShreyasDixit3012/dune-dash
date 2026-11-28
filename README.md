@@ -89,6 +89,10 @@ like this:
 - **Kick.** The host can remove a player from the lobby or a running game with the ✕
   next to their name. Their spectator tile and bets are removed, and they can't rejoin
   that room.
+- **Room passwords and locks.** Add an optional password when you create a room, or
+  later from the lobby. The host's **Copy invite link** button puts the password in the
+  link, so friends just click it. The host can also **lock** the room (lobby or in game)
+  once everyone is in, so nobody new can join or watch.
 - Spectators: people who join after the start can watch.
 - Secret overall bets are hidden *on the server*, so other players' browsers never
   receive them.
@@ -97,11 +101,35 @@ like this:
   stack the columns.
 - A leg summary pop-up, a final results screen and an in-game crazy-camel explainer.
 
+## Security
+
+The server is built to shrug off bots and pranksters without getting in players' way:
+
+| Protection | Details |
+| --- | --- |
+| Room passwords | Optional. Stored only as a salted scrypt hash and never sent back to anyone. Players who are already in a room reconnect without retyping it. Invite links carry the password in the `#fragment`, which browsers never send to the server or put in logs. |
+| Lock room | The host can stop anyone new from joining or watching. |
+| Guessing limits | Wrong room codes and passwords are throttled per IP (about 12 tries, then 1 every 20 s) and per room. |
+| Rate limits | Each connection gets about 4 actions a second, with bursts allowed. A client that keeps flooding is disconnected. Room creation, new connections and HTTP requests are also limited per IP. |
+| Caps | Max 30 connections per IP (enough for a party on one Wi-Fi), 2,000 in total, 500 rooms and 20 spectators per room. Messages are capped at 8 KB. |
+| Input checks | Every message is validated before it reaches the rules engine. Names lose control and invisible characters, and malformed or hostile payloads are rejected without crashing the server. |
+| Fair dice | Dice, the starting positions and the seating order use the OS's cryptographic random generator, so they can't be predicted. |
+| Hidden information | Each player gets their own filtered view, so secret overall bets never reach other browsers. |
+| Browser hardening | Strict Content-Security-Policy (no inline scripts), `X-Frame-Options: DENY`, `nosniff`, `no-referrer`, and HSTS on HTTPS. Game connections from other websites' pages are refused. |
+| Kicks | Removed players can't rejoin that room, and the host can lock it as well. |
+
+Limits can be tuned with environment variables: `MAX_CONNECTIONS`, `MAX_CONNECTIONS_PER_IP`,
+`MAX_ROOMS`, `EVENTS_PER_SECOND`, `ROOM_CREATE_BURST`, and `ALLOWED_ORIGINS` (a
+comma-separated list, if the page is served from a different domain). Set
+`TRUST_PROXY=1` when running behind a reverse proxy (the Render Blueprint does), so the
+real visitor IP is used. Don't set it otherwise, or clients could fake their IP.
+
 ## Project layout
 
 ```
 server/index.js    Express + Socket.IO server (static files, socket events)
-server/rooms.js    Rooms, lobby, reconnect tokens, per-player views
+server/rooms.js    Rooms, lobby, reconnect tokens, passwords, per-player views
+server/security.js Rate limits, caps, password hashing, security headers
 shared/engine.js   Pure rules engine, shared by the server and the browser
 public/            Browser client (vanilla JS, no build step)
 test/              Engine tests + end-to-end server test (node:test)

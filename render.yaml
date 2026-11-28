@@ -11,3 +11,6 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # Render's proxy supplies the real visitor IP; needed for per-IP rate limits.
+      - key: TRUST_PROXY
+        value: "1"
