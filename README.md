@@ -102,9 +102,18 @@ state.
 
 ## Deploying
 
-Any host that runs a long-lived Node process with WebSockets will work, such as Render,
-Railway, Fly.io or a VPS. Set the start command to `npm start`. The platform supplies
-`PORT` automatically. Game state lives in memory, so a restart ends any running games.
+Any host that runs a long-lived Node process with WebSockets will work.
+
+**Render (one click):** the repo includes a `render.yaml` Blueprint. In Render, choose
+**New → Blueprint**, pick this repository, and click **Apply**. Render installs the
+dependencies, runs `npm start` and gives you a public `onrender.com` link to share.
+
+Elsewhere (Railway, Fly.io, a VPS), set the start command to `npm start`. The platform
+supplies `PORT` automatically.
+
+Game state lives in memory, so a restart or redeploy ends any running games. On Render's
+free plan, the server also sleeps after about 15 minutes with no visitors. The next
+visit wakes it up, which takes up to a minute.
 
 ## License
 
