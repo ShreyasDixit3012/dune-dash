@@ -10,7 +10,7 @@ the chaos, and whoever has the most coins when the first camel crosses the line 
 
 ## Quick start
 
-Requires [Node.js](https://nodejs.org) 18.18 or newer.
+Requires [Node.js](https://nodejs.org) 20 or newer.
 
 ```bash
 npm install
