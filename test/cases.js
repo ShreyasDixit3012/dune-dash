@@ -210,12 +210,36 @@ export const cases = {
     eq(v0.winnerBets[0].color, 'blue');
   },
 
-  'leg odds sum to one'() {
-    const g = E.newGame(players(3));
-    const odds = E.legOdds(g, 500);
-    const first = E.RACING.reduce((s, c) => s + odds[c].first, 0);
-    const second = E.RACING.reduce((s, c) => s + odds[c].second, 0);
-    ok(Math.abs(first - 1) < 1e-9 && Math.abs(second - 1) < 1e-9);
+  'spectator tiles stay on the board into the next leg'() {
+    const g = game({ 1: ['blue', 'green', 'yellow', 'red', 'purple'], 16: ['black', 'white'] });
+    E.act(g, 'p0', { type: 'tile', space: 8, side: 'cheer' });
+    g.diceLeft = ['blue', 'grey'];
+    E.act(g, 'p1', { type: 'roll' }, seq(pick(0, 2), face(1)));
+    eq(g.leg, 2);
+    eq(g.board.tiles, { 8: { owner: 'p0', side: 'cheer' } });
+    eq(g.players[0].tile, { space: 8, side: 'cheer' });
+  },
+
+  'removing a player fixes the turn order and clears their tile and bets'() {
+    const g = game({ 1: ['blue', 'green', 'yellow', 'red', 'purple'], 16: ['black', 'white'] });
+    E.act(g, 'p0', { type: 'tile', space: 8, side: 'cheer' });
+    E.act(g, 'p1', { type: 'overall', kind: 'winner', color: 'red' });
+    // p2's turn. Remove p1 (before p2): p2 keeps the turn.
+    E.removePlayer(g, 'p1');
+    eq(E.currentPlayer(g).id, 'p2');
+    eq(g.winnerBets, []);
+    // Remove p2 (the current player): turn wraps to p0.
+    throws(() => E.removePlayer(g, 'p2'), 'would leave one player');
+    eq(g.players.map((p) => p.id), ['p0', 'p2']);
+    const h = game({ 1: ['blue', 'green', 'yellow', 'red', 'purple'], 16: ['black', 'white'] }, 4);
+    E.act(h, 'p0', { type: 'tile', space: 8, side: 'cheer' });
+    E.act(h, 'p1', { type: 'legBet', color: 'red' });
+    E.act(h, 'p2', { type: 'legBet', color: 'red' });
+    E.removePlayer(h, 'p3'); // current player, last seat
+    eq(E.currentPlayer(h).id, 'p0');
+    E.removePlayer(h, 'p0');
+    eq(h.board.tiles, {});
+    eq(E.currentPlayer(h).id, 'p1');
   },
 
   'random full games always finish with consistent state'() {

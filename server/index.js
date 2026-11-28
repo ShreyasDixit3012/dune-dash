@@ -81,12 +81,21 @@ io.on('connection', (socket) => {
       const room = current();
       if (!room) throw new R.RoomError('You are not in a room.');
       if (!socket.data.memberId) throw new R.RoomError('Spectators cannot do that.');
-      fn(room, payload);
-      return room;
+      return Promise.resolve(fn(room, payload)).then(() => room);
     });
 
   socket.on('start', withRoom((room) => R.startGame(room, socket.data.memberId)));
   socket.on('action', withRoom((room, action) => R.playerAction(room, socket.data.memberId, action)));
+  socket.on('kick', withRoom(async (room, { memberId }) => {
+    const target = R.kickMember(room, socket.data.memberId, memberId);
+    for (const s of await io.in(room.code).fetchSockets()) {
+      if (s.data.memberId !== target.id) continue;
+      s.emit('kicked');
+      s.leave(room.code);
+      s.data.code = null;
+      s.data.memberId = null;
+    }
+  }));
   socket.on('skip', withRoom((room) => R.skipCurrent(room, socket.data.memberId)));
   socket.on('lobby', withRoom((room) => R.backToLobby(room, socket.data.memberId)));
 

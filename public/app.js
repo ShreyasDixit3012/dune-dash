@@ -1,4 +1,4 @@
-import { RACING, CRAZY, TRACK, legOdds, legTileEV, validTileSpaces, OVERALL_PAYOUTS } from '/shared/engine.js';
+import { RACING, CRAZY, TRACK, validTileSpaces, OVERALL_PAYOUTS } from '/shared/engine.js';
 
 // ---------------------------------------------------------------------------
 // Identity & connection
@@ -18,13 +18,12 @@ const ui = {
   mode: null, // null | 'tile' | 'overall'
   tileSide: 'cheer',
   overallKind: 'winner',
-  showOdds: store.get('odds') === '1',
   seenLeg: null,
   seenResults: false,
   lastRollSeq: null,
 };
 
-const urlRoom = new URLSearchParams(location.search).get('room');
+let urlRoom = new URLSearchParams(location.search).get('room');
 
 socket.on('connect', () => {
   const code = store.get('room');
@@ -32,6 +31,15 @@ socket.on('connect', () => {
   else if (!state) render();
 });
 socket.on('disconnect', () => toast('Connection lost — reconnecting…'));
+socket.on('kicked', () => {
+  store.set('room', null);
+  state = null;
+  modal = null;
+  history.replaceState(null, '', '/');
+  urlRoom = null;
+  render();
+  toast('The host removed you from the room.');
+});
 socket.on('state', (s) => {
   const prev = state;
   state = s;
@@ -68,7 +76,6 @@ function emit(event, payload = {}, { quiet = false } = {}) {
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const pct = (x) => `${Math.round(x * 100)}%`;
 
 let toastTimer;
 function toast(msg) {
@@ -149,16 +156,36 @@ function homeScreen() {
 
 function rulesHtml() {
   return `
-  <p>Five racing camels run clockwise round a 16-space track. Two <b>crazy camels</b> run the wrong way. You don't own a camel — you <b>bet</b>. Most coins at the end wins. Everyone starts with 3 coins.</p>
+  <p>Five racing camels run clockwise round a 16-space track. You don't own a camel — you <b>bet</b> on them. Most coins at the end wins. Everyone starts with 3 coins.</p>
   <p>On your turn, do <b>one</b> of these:</p>
   <ol>
     <li><b>Roll a die</b> — a random die leaves the pyramid and moves its camel 1–3 spaces. You get a pyramid ticket worth +1 coin at the end of the leg.</li>
     <li><b>Take a leg bet</b> — grab the top tile of a colour (5, 3, 2, 2). When the leg ends: that camel 1st = tile value, 2nd = +1, anything else = −1.</li>
-    <li><b>Place your spectator tile</b> on an empty space: <b>+1</b> pushes camels that land there one space further (on top), <b>−1</b> pushes them back one (underneath). You earn 1 coin every time a camel lands on it.</li>
+    <li><b>Place your spectator tile</b> on an empty space (not space 1, not next to someone else's tile): <b>+1</b> pushes camels that land there one space further (on top), <b>−1</b> pushes them back one (underneath). You earn 1 coin every time a camel lands on it. Your tile <b>stays on the board between legs</b>; use this action again to move or flip it.</li>
     <li><b>Bet on the overall winner or loser</b> in secret. Earlier correct bets pay more (8, 5, 3, 2, 1…). Wrong bets cost 1.</li>
   </ol>
   <p><b>Stacking:</b> a camel carries everything on its back, and lands on top of camels already there. The camel on top of a stack is ahead.</p>
-  <p>A <b>leg</b> ends when 5 of the 6 dice have been rolled. The race ends the moment a camel crosses the finish line.</p>`;
+  ${crazyHtml()}
+  <p>A <b>leg</b> ends when 5 of the 6 dice have been rolled. The race ends the moment a racing camel crosses the finish line after space 16.</p>`;
+}
+
+function crazyHtml() {
+  return `
+  <div class="crazy-box">
+    <p><b>The black &amp; white crazy camels</b> ${camelToken('black')} ${camelToken('white')}</p>
+    <ul>
+      <li>They run <b>backwards</b> (anticlockwise) and never win or lose — they're just chaos.</li>
+      <li>The <b>grey die</b> moves them. It shows a number (1–3) in black or white: that colour moves back that many spaces.</li>
+      <li>Like any camel, a crazy camel <b>carries everything on its back</b>. If it moves while racing camels sit on top of it, it drags them backwards with it. If a racing camel lands on a crazy camel, it just stacks on top.</li>
+      <li><b>Two exceptions</b> decide which crazy camel moves:
+        <ol>
+          <li>If only <b>one</b> crazy camel has racing camels on its back, <b>that one moves</b> — whatever colour was rolled.</li>
+          <li>Otherwise, if one crazy camel sits <b>directly on top of</b> the other, <b>the top one moves</b>.</li>
+        </ol>
+      </li>
+      <li>Spectator tiles work in their direction of travel: <b>+1</b> sends them one more space backwards, <b>−1</b> one space forwards (underneath).</li>
+    </ul>
+  </div>`;
 }
 
 function lobbyScreen() {
@@ -183,6 +210,7 @@ function lobbyScreen() {
             <span>${esc(m.name)}${m.id === s.you ? ' <span class="muted">(you)</span>' : ''}</span>
             ${m.id === s.hostId ? '<span class="tag">host</span>' : ''}
             ${m.connected ? '' : '<span class="tag warn">reconnecting…</span>'}
+            ${state.hostId === state.you && m.id !== state.you ? `<button class="kick" data-act="kick" data-id="${m.id}" data-name="${esc(m.name)}" title="Remove ${esc(m.name)} from the room" aria-label="Remove ${esc(m.name)}">✕</button>` : ''}
           </li>`).join('')}
       </ul>
       ${isHost
@@ -219,11 +247,12 @@ function gameScreen() {
   </header>
   ${banner}
   <div class="layout">
+    <aside class="col-left">${playersHtml(g, 'wide-only')}${logHtml(g, 'log-left')}</aside>
     <section class="board-wrap">${boardHtml(g)}</section>
     <aside class="side">
       ${spectator ? '' : actionsHtml(g, myTurn)}
-      ${playersHtml(g)}
-      ${logHtml(g)}
+      ${playersHtml(g, 'narrow-only')}
+      ${logHtml(g, 'log-side')}
     </aside>
   </div>`;
 }
@@ -281,9 +310,10 @@ function pyramidHtml(g, ev) {
   }
   return `
   <div class="pyramid">
-    <div class="pyr-title">Pyramid · ${g.diceLeft.length - 1} roll${g.diceLeft.length - 1 === 1 ? '' : 's'} left this leg</div>
+    <div class="pyr-title">Leg ${g.leg} · ${g.diceLeft.length - 1} roll${g.diceLeft.length - 1 === 1 ? '' : 's'} left</div>
     <div class="dice">${dice.join('')}</div>
     ${last}
+    <button class="link" data-act="crazy">How do the ${camelToken('black')}${camelToken('white')} crazy camels work?</button>
   </div>`;
 }
 
@@ -298,18 +328,10 @@ function rankingOf(board) {
   return list.sort((a, b) => b.s - a.s || b.i - a.i).map((x) => x.c);
 }
 
-let oddsCache = { seq: null, odds: null };
-function getOdds(g) {
-  if (oddsCache.seq !== g.seq) oddsCache = { seq: g.seq, odds: legOdds(g, 4000) };
-  return oddsCache.odds;
-}
-
 function actionsHtml(g, myTurn) {
   if (g.phase !== 'playing') return '';
   const p = me();
   const dis = myTurn ? '' : 'disabled';
-  const odds = ui.showOdds ? getOdds(g) : null;
-  const ev = odds ? legTileEV(g, odds) : null;
 
   const legTiles = RACING.map((c) => {
     const top = g.legStacks[c].at(-1);
@@ -318,7 +340,6 @@ function actionsHtml(g, myTurn) {
         title="${top ? `Take the ${c} ${top} tile (${left} left)` : `No ${c} tiles left`}">
         <span class="leg-val">${top ?? '—'}</span>
         <span class="leg-left">${left} left</span>
-        ${odds ? `<span class="leg-odds">${pct(odds[c].first)} win${top ? `<br>EV ${ev[c] >= 0 ? '+' : ''}${ev[c].toFixed(1)}` : ''}</span>` : ''}
       </button>`;
   }).join('');
 
@@ -361,7 +382,6 @@ function actionsHtml(g, myTurn) {
     <div class="action-block">
       <div class="action-head"><span class="a-icon">🎟️</span><span><b>Leg bet</b><small>Who leads when this leg ends? 1st pays the tile, 2nd pays 1, else −1</small></span></div>
       <div class="leg-tiles">${legTiles}</div>
-      <label class="odds-toggle"><input type="checkbox" data-act="odds" ${ui.showOdds ? 'checked' : ''}/> Show odds helper</label>
     </div>
     <button class="action ${ui.mode === 'tile' ? 'selected' : ''}" data-act="tile" ${dis}>
       <span class="a-icon">📣</span>
@@ -386,10 +406,10 @@ function myBetsHtml(g, p) {
   return `<p class="small muted my-bets">Your secret bets: ${mine.map((b) => `${b.kind}<span class="chip c-${b.color}">&nbsp;</span>`).join(' ')}</p>`;
 }
 
-function playersHtml(g) {
+function playersHtml(g, where = '') {
   const totals = { winner: g.winnerBets, loser: g.loserBets };
   return `
-  <div class="card players">
+  <div class="card players ${where}">
     <h3>Players</h3>
     <ul>
       ${g.players.map((p, i) => {
@@ -412,15 +432,16 @@ function playersHtml(g) {
             </div>
           </div>
           <span class="p-coins" title="Coins">🪙 ${p.coins}</span>
+          ${state.hostId === state.you && p.id !== state.you ? `<button class="kick" data-act="kick" data-id="${p.id}" data-name="${esc(p.name)}" title="Remove ${esc(p.name)} from the room" aria-label="Remove ${esc(p.name)}">✕</button>` : ''}
         </li>`;
       }).join('')}
     </ul>
   </div>`;
 }
 
-function logHtml(g) {
+function logHtml(g, where) {
   return `
-  <div class="card log">
+  <div class="card log ${where}">
     <h3>What happened</h3>
     <ol reversed>${g.log.slice(-40).reverse().map((l) => `<li class="k-${l.kind}">${esc(l.text)}</li>`).join('')}</ol>
   </div>`;
@@ -446,6 +467,7 @@ function renderModals() {
   if (!modal) return (root.innerHTML = '');
   let body = '';
   if (modal === 'help') body = `<h2>How to play</h2>${rulesHtml()}`;
+  if (modal === 'crazy') body = `<h2>Crazy camels</h2>${crazyHtml()}`;
   if (modal === 'leg' && g?.lastLeg) body = legSummaryHtml(g.lastLeg);
   if (modal === 'results' && g?.results) body = resultsHtml(g);
   root.innerHTML = `
@@ -471,7 +493,7 @@ function legSummaryHtml(L) {
         <tr><td>${esc(s.name)}</td><td class="small">${s.lines.map(esc).join('<br>') || '—'}</td>
         <td class="${s.delta > 0 ? 'pos' : s.delta < 0 ? 'neg' : ''}">${s.delta > 0 ? '+' : ''}${s.delta}</td><td>${s.coins}</td></tr>`).join('')}
     </table>
-    <p class="muted small">Spectator tiles and leg tiles return. A fresh leg begins!</p>`;
+    <p class="muted small">Leg tiles and dice go back. Spectator tiles stay where they are. A fresh leg begins!</p>`;
 }
 
 function resultsHtml(g) {
@@ -529,14 +551,6 @@ document.addEventListener('keydown', (e) => {
       ui.mode = null;
       render();
     }
-  }
-});
-
-document.addEventListener('change', (e) => {
-  if (e.target.matches('[data-act="odds"]')) {
-    ui.showOdds = e.target.checked;
-    store.set('odds', ui.showOdds ? '1' : '0');
-    render();
   }
 });
 
@@ -614,6 +628,14 @@ document.addEventListener('click', async (e) => {
       break;
     case 'skip':
       emit('skip');
+      break;
+    case 'kick':
+      if (confirm(`Remove ${el.dataset.name} from the room? They won't be able to rejoin this room.`))
+        emit('kick', { memberId: el.dataset.id });
+      break;
+    case 'crazy':
+      modal = 'crazy';
+      renderModals();
       break;
     case 'help':
       modal = 'help';

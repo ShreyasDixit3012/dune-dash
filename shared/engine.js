@@ -1,6 +1,6 @@
 // Dune Dash — rules engine.
 // Pure, dependency-free ES module shared by the server (authoritative game
-// state) and the browser (odds helper). Rules follow the standard
+// state) and the browser (constants and tile-placement hints). Rules follow the standard
 // camel-racing betting rules described in README.md.
 
 export const RACING = ['blue', 'green', 'yellow', 'red', 'purple'];
@@ -111,7 +111,7 @@ export function finished(board) {
   );
 }
 
-/** Roll one die out of the pyramid onto the board. Used by the game and the odds simulator. */
+/** Roll one die out of the pyramid onto the board. */
 export function rollDie(board, diceLeft, rng) {
   const die = diceLeft.splice(Math.floor(rng() * diceLeft.length), 1)[0];
   const value = d3(rng);
@@ -288,6 +288,25 @@ export function skipTurn(g) {
   return g;
 }
 
+/**
+ * Remove a player from a running game (the host kicked them). Their spectator
+ * tile leaves the board and their bets are discarded.
+ */
+export function removePlayer(g, playerId) {
+  const idx = g.players.findIndex((p) => p.id === playerId);
+  if (idx === -1) return g;
+  if (g.phase === 'playing' && g.players.length - 1 < MIN_PLAYERS)
+    fail(`A game needs at least ${MIN_PLAYERS} players. End the game instead.`);
+  const [p] = g.players.splice(idx, 1);
+  if (p.tile) delete g.board.tiles[p.tile.space];
+  g.winnerBets = g.winnerBets.filter((b) => b.player !== playerId);
+  g.loserBets = g.loserBets.filter((b) => b.player !== playerId);
+  if (idx < g.turn) g.turn -= 1;
+  if (g.turn >= g.players.length) g.turn = 0;
+  log(g, 'skip', `${p.name} was removed from the game by the host.`);
+  return g;
+}
+
 function endLeg(g) {
   const order = ranking(g.board);
   const [first, second] = order;
@@ -320,12 +339,11 @@ function endLeg(g) {
   log(g, 'leg', `Leg ${g.leg} over: ${first} leads, ${second} is second.`);
 
   // Reset for the next leg.
+  // Spectator tiles stay where they are; players can move or flip them on a later turn.
   for (const p of g.players) {
     p.legBets = [];
     p.tickets = 0;
-    p.tile = null;
   }
-  g.board.tiles = {};
   g.legStacks = Object.fromEntries(RACING.map((c) => [c, [...LEG_TILE_VALUES]]));
   g.diceLeft = [...RACING, 'grey'];
   g.rolled = [];
@@ -384,39 +402,4 @@ export function viewFor(g, viewerId) {
     }
   }
   return v;
-}
-
-/**
- * Monte Carlo estimate of who wins / comes second this leg, given a
- * (public) game view. Returns { [color]: { first, second } } as fractions.
- */
-export function legOdds(g, samples = 3000, rng = Math.random) {
-  const tally = Object.fromEntries(RACING.map((c) => [c, { first: 0, second: 0 }]));
-  for (let i = 0; i < samples; i++) {
-    const stacks = {};
-    for (const [k, st] of Object.entries(g.board.stacks)) stacks[k] = [...st];
-    const board = { stacks, tiles: g.board.tiles };
-    const dice = [...g.diceLeft];
-    while (dice.length > 1 && !finished(board)) rollDie(board, dice, rng);
-    const [a, b] = ranking(board);
-    tally[a].first++;
-    tally[b].second++;
-  }
-  for (const c of RACING) {
-    tally[c].first /= samples;
-    tally[c].second /= samples;
-  }
-  return tally;
-}
-
-/** Expected coins from taking the top leg tile of each colour now. */
-export function legTileEV(g, odds) {
-  const out = {};
-  for (const c of RACING) {
-    const top = g.legStacks[c].at(-1);
-    if (top == null) continue;
-    const o = odds[c];
-    out[c] = top * o.first + 1 * o.second - (1 - o.first - o.second);
-  }
-  return out;
 }

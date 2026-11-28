@@ -118,3 +118,31 @@ test('a player who reconnects with the same token gets their seat back', async (
     a.close();
   }
 });
+
+test('the host can remove a player, who is told and cannot rejoin', async () => {
+  const a = client('g'.repeat(32));
+  const b = client('h'.repeat(32));
+  const c = client('i'.repeat(32));
+  try {
+    await a.call('create', { name: 'Ana' });
+    await until(() => a.state);
+    const code = a.state.code;
+    await b.call('join', { code, name: 'Bo' });
+    await c.call('join', { code, name: 'Cy' });
+    await a.call('start');
+    await until(() => c.state?.game);
+    const cyId = c.state.you;
+    let kicked = false;
+    c.on('kicked', () => (kicked = true));
+    assert.equal((await b.call('kick', { memberId: cyId })).error, 'Only the host can remove players.');
+    assert.ok((await a.call('kick', { memberId: cyId })).ok);
+    await until(() => kicked && a.state.game.players.length === 2);
+    assert.ok(!a.state.members.some((m) => m.id === cyId));
+    assert.equal((await c.call('join', { code, name: 'Cy' })).error, 'The host removed you from this room.');
+    assert.equal((await a.call('kick', { memberId: b.state.you })).ok, false); // would leave 1 player
+  } finally {
+    a.close();
+    b.close();
+    c.close();
+  }
+});

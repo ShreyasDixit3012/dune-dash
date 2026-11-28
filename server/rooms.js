@@ -32,6 +32,7 @@ export function createRoom(token, name) {
     code: newCode(),
     hostId: null,
     members: [], // { id, token, name, connected }
+    banned: new Set(), // tokens the host removed
     game: null,
     touched: Date.now(),
   };
@@ -60,6 +61,7 @@ export function getRoom(code) {
 
 /** Join (or rejoin) a room. Returns { member, spectator }. */
 export function joinRoom(room, token, name) {
+  if (room.banned.has(token)) fail('The host removed you from this room.');
   const existing = room.members.find((m) => m.token === token);
   if (existing) {
     existing.connected = true;
@@ -96,6 +98,18 @@ export function backToLobby(room, memberId) {
 export function playerAction(room, memberId, action) {
   if (!room.game) fail('The game has not started.');
   E.act(room.game, memberId, action);
+}
+
+/** Host removes a player from the lobby or the running game. Returns the removed member. */
+export function kickMember(room, hostId, targetId) {
+  if (room.hostId !== hostId) fail('Only the host can remove players.');
+  if (targetId === hostId) fail("You can't remove yourself.");
+  const target = room.members.find((m) => m.id === targetId);
+  if (!target) fail('That player is not in this room.');
+  if (room.game) E.removePlayer(room.game, targetId);
+  room.members = room.members.filter((m) => m.id !== targetId);
+  room.banned.add(target.token);
+  return target;
 }
 
 export function skipCurrent(room, memberId) {
