@@ -1,0 +1,23 @@
+{
+  "name": "dune-dash",
+  "version": "1.0.0",
+  "description": "Real-time multiplayer camel-racing betting game for the browser (3–8 players, standard leg / spectator-tile / pyramid / overall-bet rules).",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=18.18"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}
